@@ -8,7 +8,7 @@ import java.math.BigDecimal;
 import java.util.List;
 
 public record CreateOrderRequest(@NotBlank(message = "type é obrigatório") String type, CustomerInfo customer,
-        @NotBlank(message = "paymentMethod é obrigatório") String paymentMethod,
+        String paymentMethod,
         @NotNull(message = "items é obrigatório") @Size(min = 1, message = "Pelo menos um item é obrigatório") List<@Valid CreateOrderItemDto> items,
         BigDecimal deliveryCost, String operation, String channel, String serviceType, String source,
         BigDecimal cashChangeFor, String notes) {

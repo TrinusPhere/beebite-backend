@@ -1,6 +1,7 @@
 package com.trinusphere.beebite.presentation.rest;
 
 import com.trinusphere.beebite.application.financial.*;
+import com.trinusphere.beebite.application.shared.ResolveAuthorizedStoresUseCase;
 
 import jakarta.annotation.security.RolesAllowed;
 import io.quarkus.security.PermissionsAllowed;
@@ -26,26 +27,43 @@ public class FinancialResource extends BaseResource {
     GetPaymentMethodsReportUseCase getPaymentMethodsReportUseCase;
     @Inject
     ListFinancialRecordsUseCase listFinancialRecordsUseCase;
+    @Inject
+    ResolveAuthorizedStoresUseCase resolveAuthorizedStoresUseCase;
 
     @PermissionsAllowed("financeiro")
     @GET
     @Path("/summary")
-    public Response getSummary(@QueryParam("startDate") long startDate, @QueryParam("endDate") long endDate) {
-        return Response.ok(getSalesSummaryUseCase.execute(getStoreId(), startDate, endDate)).build();
+    public Response getSummary(
+            @QueryParam("startDate") long startDate,
+            @QueryParam("endDate") long endDate,
+            @QueryParam("scope") String scope,
+            @QueryParam("storeId") String storeId) {
+        var storeIds = resolveAuthorizedStoresUseCase.execute(getUserId(), getStoreId(), scope, storeId);
+        return Response.ok(getSalesSummaryUseCase.executeForStores(storeIds, startDate, endDate)).build();
     }
 
     @PermissionsAllowed("financeiro")
     @GET
     @Path("/sales-by-product")
-    public Response getSalesByProduct(@QueryParam("startDate") long startDate, @QueryParam("endDate") long endDate) {
-        return Response.ok(getSalesByProductUseCase.execute(getStoreId(), startDate, endDate)).build();
+    public Response getSalesByProduct(
+            @QueryParam("startDate") long startDate,
+            @QueryParam("endDate") long endDate,
+            @QueryParam("scope") String scope,
+            @QueryParam("storeId") String storeId) {
+        var storeIds = resolveAuthorizedStoresUseCase.execute(getUserId(), getStoreId(), scope, storeId);
+        return Response.ok(getSalesByProductUseCase.executeForStores(storeIds, startDate, endDate)).build();
     }
 
     @PermissionsAllowed("financeiro")
     @GET
     @Path("/payment-methods")
-    public Response getPaymentMethods(@QueryParam("startDate") long startDate, @QueryParam("endDate") long endDate) {
-        return Response.ok(getPaymentMethodsReportUseCase.execute(getStoreId(), startDate, endDate)).build();
+    public Response getPaymentMethods(
+            @QueryParam("startDate") long startDate,
+            @QueryParam("endDate") long endDate,
+            @QueryParam("scope") String scope,
+            @QueryParam("storeId") String storeId) {
+        var storeIds = resolveAuthorizedStoresUseCase.execute(getUserId(), getStoreId(), scope, storeId);
+        return Response.ok(getPaymentMethodsReportUseCase.executeForStores(storeIds, startDate, endDate)).build();
     }
 
     @PermissionsAllowed("financeiro")

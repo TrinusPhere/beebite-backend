@@ -3,6 +3,7 @@ package com.trinusphere.beebite.application.auth;
 import com.trinusphere.beebite.application.auth.dto.UpdateUserRequest;
 import com.trinusphere.beebite.application.auth.dto.UserResponse;
 import com.trinusphere.beebite.application.auth.port.PasswordEncoder;
+import com.trinusphere.beebite.application.auth.port.PasswordTransportCipher;
 import com.trinusphere.beebite.domain.auth.entity.User;
 import com.trinusphere.beebite.domain.auth.entity.UserStoreAccess;
 import com.trinusphere.beebite.domain.auth.exception.UserNotFoundException;
@@ -27,9 +28,18 @@ public class UpdateUserUseCase {
     private final PasswordEncoder passwordEncoder;
     private final UserStoreAccessRepository userStoreAccessRepository;
     private final StoreRepository storeRepository;
+    private final PasswordTransportCipher passwordTransportCipher;
 
     public UpdateUserUseCase(UserRepository userRepository, PasswordEncoder passwordEncoder) {
-        this(userRepository, passwordEncoder, null, null);
+        this(userRepository, passwordEncoder, null, null, null);
+    }
+
+    public UpdateUserUseCase(
+            UserRepository userRepository,
+            PasswordEncoder passwordEncoder,
+            UserStoreAccessRepository userStoreAccessRepository,
+            StoreRepository storeRepository) {
+        this(userRepository, passwordEncoder, userStoreAccessRepository, storeRepository, null);
     }
 
     @Inject
@@ -37,11 +47,13 @@ public class UpdateUserUseCase {
             UserRepository userRepository,
             PasswordEncoder passwordEncoder,
             UserStoreAccessRepository userStoreAccessRepository,
-            StoreRepository storeRepository) {
+            StoreRepository storeRepository,
+            PasswordTransportCipher passwordTransportCipher) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.userStoreAccessRepository = userStoreAccessRepository;
         this.storeRepository = storeRepository;
+        this.passwordTransportCipher = passwordTransportCipher;
     }
 
     public UserResponse execute(UUID storeId, UUID id, UpdateUserRequest request) {
@@ -68,7 +80,10 @@ public class UpdateUserUseCase {
             user.rename(request.name().trim());
         }
         if (request.password() != null && !request.password().isBlank()) {
-            user.changePasswordHash(passwordEncoder.hash(request.password()));
+            String rawPassword = passwordTransportCipher != null
+                    ? passwordTransportCipher.decryptIfEncrypted(request.password())
+                    : request.password();
+            user.changePasswordHash(passwordEncoder.hash(rawPassword));
         }
         if (requestedRole != null) {
             user.changeRole(requestedRole);

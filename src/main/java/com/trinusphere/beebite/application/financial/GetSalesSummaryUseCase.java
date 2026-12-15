@@ -32,12 +32,17 @@ public class GetSalesSummaryUseCase {
     }
 
     public SalesSummaryResponse execute(UUID storeId, long startEpoch, long endEpoch) {
+        return executeForStores(List.of(storeId), startEpoch, endEpoch);
+    }
+
+    public SalesSummaryResponse executeForStores(List<UUID> storeIds, long startEpoch, long endEpoch) {
         LocalDate startDate = epochToLocalDate(startEpoch);
         LocalDate endDate = epochToLocalDate(endEpoch);
 
         // Busca registros do período atual
-        List<FinancialRecord> currentRecords = financialRecordRepository.findByStoreIdAndDateRange(storeId, startDate,
-                endDate);
+        List<FinancialRecord> currentRecords = storeIds.stream()
+                .flatMap(sid -> financialRecordRepository.findByStoreIdAndDateRange(sid, startDate, endDate).stream())
+                .toList();
 
         // Filtra apenas CONCLUIDO
         List<FinancialRecord> validRecords = currentRecords.stream()
@@ -53,8 +58,9 @@ public class GetSalesSummaryUseCase {
         LocalDate prevEnd = startDate.minusDays(1);
         LocalDate prevStart = prevEnd.minusDays(daysInPeriod - 1);
 
-        List<FinancialRecord> previousRecords = financialRecordRepository.findByStoreIdAndDateRange(storeId, prevStart,
-                prevEnd);
+        List<FinancialRecord> previousRecords = storeIds.stream()
+                .flatMap(sid -> financialRecordRepository.findByStoreIdAndDateRange(sid, prevStart, prevEnd).stream())
+                .toList();
 
         BigDecimal previousRevenue = previousRecords.stream().filter(r -> r.getStatus() == FinancialStatus.CONCLUIDO)
                 .map(FinancialRecord::getTotalValue).reduce(BigDecimal.ZERO, BigDecimal::add);

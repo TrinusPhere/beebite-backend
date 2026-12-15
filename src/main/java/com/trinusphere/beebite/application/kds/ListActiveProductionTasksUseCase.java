@@ -38,6 +38,9 @@ public class ListActiveProductionTasksUseCase {
             StoreGuard.enforce(station, storeId);
             sectorIds = station.getSectorIds();
             isExpedition = station.isExpedition();
+            if (!isExpedition && (sectorIds == null || sectorIds.isEmpty())) {
+                return List.of();
+            }
         }
 
         return taskRepository.findActiveTasks(storeId, sectorIds, isExpedition).stream()

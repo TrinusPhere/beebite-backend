@@ -1,6 +1,7 @@
 package com.trinusphere.beebite.presentation.rest;
 
 import com.trinusphere.beebite.application.dashboard.GetDashboardUseCase;
+import com.trinusphere.beebite.application.shared.ResolveAuthorizedStoresUseCase;
 
 import jakarta.annotation.security.RolesAllowed;
 import io.quarkus.security.PermissionsAllowed;
@@ -22,13 +23,17 @@ public class DashboardResource extends BaseResource {
 
     @Inject
     GetDashboardUseCase getDashboardUseCase;
+    @Inject
+    ResolveAuthorizedStoresUseCase resolveAuthorizedStoresUseCase;
 
     @PermissionsAllowed("dashboard")
     @GET
     public Response getDashboard(
             @QueryParam("period") @DefaultValue("daily") String period,
             @QueryParam("startDate") String startDateStr,
-            @QueryParam("endDate") String endDateStr) {
+            @QueryParam("endDate") String endDateStr,
+            @QueryParam("scope") String scope,
+            @QueryParam("storeId") String storeId) {
 
         LocalDate startDate = (startDateStr != null && !startDateStr.isBlank())
                 ? LocalDate.parse(startDateStr)
@@ -37,6 +42,7 @@ public class DashboardResource extends BaseResource {
                 ? LocalDate.parse(endDateStr)
                 : null;
 
-        return Response.ok(getDashboardUseCase.execute(getStoreId(), period, startDate, endDate)).build();
+        var storeIds = resolveAuthorizedStoresUseCase.execute(getUserId(), getStoreId(), scope, storeId);
+        return Response.ok(getDashboardUseCase.executeForStores(storeIds, period, startDate, endDate)).build();
     }
 }

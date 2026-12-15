@@ -20,7 +20,7 @@ import java.util.UUID;
 @Produces(MediaType.APPLICATION_JSON)
 @Consumes(MediaType.APPLICATION_JSON)
 
-@RolesAllowed({ "ADMIN", "GERENTE" })
+@RolesAllowed({ "ADMIN", "GERENTE", "CAIXA" })
 public class ProductResource extends BaseResource {
 
     @Inject
@@ -42,14 +42,14 @@ public class ProductResource extends BaseResource {
     @Inject
     UpdateProductAvailabilityUseCase updateProductAvailabilityUseCase;
 
-    @PermissionsAllowed("produtos")
+    @PermissionsAllowed({ "produtos", "pedidos" })
     @GET
     public Response list(@QueryParam("categoryId") String categoryId, @QueryParam("pendingCost") @DefaultValue("false") boolean pendingCost, @QueryParam("page") @DefaultValue("0") int page,
             @QueryParam("size") @DefaultValue("20") int size) {
         return Response.ok(listProductsUseCase.execute(getStoreId(), categoryId, pendingCost, page, size)).build();
     }
 
-    @PermissionsAllowed("produtos")
+    @PermissionsAllowed({ "produtos", "pedidos" })
     @GET
     @Path("/by-external-code/{externalCode}")
     public Response getByExternalCode(@PathParam("externalCode") String externalCode) {
@@ -60,7 +60,7 @@ public class ProductResource extends BaseResource {
         return Response.ok(product).build();
     }
 
-    @PermissionsAllowed("produtos")
+    @PermissionsAllowed({ "produtos", "pedidos" })
     @GET
     @Path("/{id}")
     public Response getById(@PathParam("id") UUID id) {
