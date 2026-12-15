@@ -131,4 +131,23 @@ class MoveOrderToColumnUseCaseTest {
         verify(dispatchOrderToKdsUseCase).execute(storeId, orderId);
         verify(cancelProductionTasksByOrderUseCase, never()).execute(any(), any());
     }
+
+    @Test
+    void deveCancelarTarefasKdsAoRetornarDePreparoParaAnalise() {
+        Order order = new Order(storeId, OrderType.DELIVERY, PaymentMethod.PIX);
+        order.setId(orderId);
+        order.changeStatus(OrderStatus.PREPARO);
+
+        when(repo.findById(orderId)).thenReturn(Optional.of(order));
+        doAnswer(inv -> {
+            order.changeStatus(OrderStatus.ANALISE);
+            return null;
+        }).when(service).moveToColumn(order, OrderStatus.ANALISE);
+        when(repo.save(order)).thenReturn(order);
+
+        useCase.execute(storeId, orderId, "ANALISE");
+
+        verify(cancelProductionTasksByOrderUseCase).execute(storeId, orderId);
+        verify(dispatchOrderToKdsUseCase, never()).execute(any(), any());
+    }
 }

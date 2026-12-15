@@ -31,11 +31,16 @@ public class GetSalesByProductUseCase {
     }
 
     public SalesByProductResponse execute(UUID storeId, long startEpoch, long endEpoch) {
+        return executeForStores(List.of(storeId), startEpoch, endEpoch);
+    }
+
+    public SalesByProductResponse executeForStores(List<UUID> storeIds, long startEpoch, long endEpoch) {
         LocalDate startDate = epochToLocalDate(startEpoch);
         LocalDate endDate = epochToLocalDate(endEpoch);
 
-        List<FinancialRecord> records = financialRecordRepository.findByStoreIdAndDateRange(storeId, startDate, endDate)
-                .stream().filter(r -> r.getStatus() == FinancialStatus.CONCLUIDO).toList();
+        List<FinancialRecord> records = storeIds.stream()
+                .flatMap(sid -> financialRecordRepository.findByStoreIdAndDateRange(sid, startDate, endDate).stream())
+                .filter(r -> r.getStatus() == FinancialStatus.CONCLUIDO).toList();
 
         // Agrega por nome de produto
         Map<String, int[]> quantityMap = new LinkedHashMap<>();

@@ -17,7 +17,7 @@ import java.util.UUID;
 @Path("/api/v1/categories")
 @Produces(MediaType.APPLICATION_JSON)
 @Consumes(MediaType.APPLICATION_JSON)
-@RolesAllowed({ "ADMIN", "GERENTE" })
+@RolesAllowed({ "ADMIN", "GERENTE", "CAIXA" })
 public class CategoryResource extends BaseResource {
 
     @Inject
@@ -57,7 +57,7 @@ public class CategoryResource extends BaseResource {
     }
 
     @GET
-    @PermissionsAllowed("produtos")
+    @PermissionsAllowed({ "produtos", "pedidos" })
     public Response list() {
         List<CategoryResponse> list = listCategoriesUseCase.execute(getStoreId());
         return Response.ok(list).build();
@@ -65,7 +65,7 @@ public class CategoryResource extends BaseResource {
 
     @GET
     @Path("/{id}")
-    @PermissionsAllowed("produtos")
+    @PermissionsAllowed({ "produtos", "pedidos" })
     public Response getById(@PathParam("id") UUID id) {
         CategoryResponse response = getCategoryUseCase.execute(getStoreId(), id);
         return Response.ok(response).build();

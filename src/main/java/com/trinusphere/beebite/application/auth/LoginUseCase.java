@@ -4,6 +4,7 @@ import com.trinusphere.beebite.application.auth.dto.AccessibleStoreResponse;
 import com.trinusphere.beebite.application.auth.dto.LoginRequest;
 import com.trinusphere.beebite.application.auth.dto.LoginResponse;
 import com.trinusphere.beebite.application.auth.port.PasswordEncoder;
+import com.trinusphere.beebite.application.auth.port.PasswordTransportCipher;
 import com.trinusphere.beebite.application.auth.port.TokenProvider;
 import com.trinusphere.beebite.domain.auth.entity.User;
 import com.trinusphere.beebite.domain.auth.exception.InvalidCredentialsException;
@@ -28,9 +29,10 @@ public class LoginUseCase {
     private final TokenProvider tokenProvider;
     private final ListAccessibleStoresUseCase listAccessibleStoresUseCase;
     private final StoreRepository storeRepository;
+    private final PasswordTransportCipher passwordTransportCipher;
 
     public LoginUseCase(UserRepository userRepository, PasswordEncoder passwordEncoder, TokenProvider tokenProvider) {
-        this(userRepository, passwordEncoder, tokenProvider, null, null);
+        this(userRepository, passwordEncoder, tokenProvider, null, null, null);
     }
 
     public LoginUseCase(
@@ -38,7 +40,16 @@ public class LoginUseCase {
             PasswordEncoder passwordEncoder,
             TokenProvider tokenProvider,
             ListAccessibleStoresUseCase listAccessibleStoresUseCase) {
-        this(userRepository, passwordEncoder, tokenProvider, listAccessibleStoresUseCase, null);
+        this(userRepository, passwordEncoder, tokenProvider, listAccessibleStoresUseCase, null, null);
+    }
+
+    public LoginUseCase(
+            UserRepository userRepository,
+            PasswordEncoder passwordEncoder,
+            TokenProvider tokenProvider,
+            ListAccessibleStoresUseCase listAccessibleStoresUseCase,
+            StoreRepository storeRepository) {
+        this(userRepository, passwordEncoder, tokenProvider, listAccessibleStoresUseCase, storeRepository, null);
     }
 
     @Inject
@@ -47,12 +58,14 @@ public class LoginUseCase {
             PasswordEncoder passwordEncoder,
             TokenProvider tokenProvider,
             ListAccessibleStoresUseCase listAccessibleStoresUseCase,
-            StoreRepository storeRepository) {
+            StoreRepository storeRepository,
+            PasswordTransportCipher passwordTransportCipher) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.tokenProvider = tokenProvider;
         this.listAccessibleStoresUseCase = listAccessibleStoresUseCase;
         this.storeRepository = storeRepository;
+        this.passwordTransportCipher = passwordTransportCipher;
     }
 
     public LoginResponse execute(LoginRequest request) {
@@ -63,7 +76,10 @@ public class LoginUseCase {
             throw new InvalidCredentialsException();
         }
 
-        if (!passwordEncoder.matches(request.password(), user.getPasswordHash())) {
+        String rawPassword = passwordTransportCipher != null
+                ? passwordTransportCipher.decryptIfEncrypted(request.password())
+                : request.password();
+        if (!passwordEncoder.matches(rawPassword, user.getPasswordHash())) {
             throw new InvalidCredentialsException();
         }
 

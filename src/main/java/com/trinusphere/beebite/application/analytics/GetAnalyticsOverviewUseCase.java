@@ -26,11 +26,18 @@ public class GetAnalyticsOverviewUseCase {
     }
 
     public AnalyticsOverviewResponse execute(UUID storeId, LocalDate start, LocalDate end) {
+        return executeForStores(List.of(storeId), start, end);
+    }
+
+    public AnalyticsOverviewResponse executeForStores(List<UUID> storeIds, LocalDate start, LocalDate end) {
         if (start == null)
             start = LocalDate.now().withDayOfMonth(1);
         if (end == null)
             end = LocalDate.now();
-        var records = financial.findByStoreIdAndDateRange(storeId, start, end).stream()
+        final LocalDate effectiveStart = start;
+        final LocalDate effectiveEnd = end;
+        var records = storeIds.stream()
+                .flatMap(sid -> financial.findByStoreIdAndDateRange(sid, effectiveStart, effectiveEnd).stream())
                 .filter(r -> r.getStatus() == FinancialStatus.CONCLUIDO).toList();
         BigDecimal gross = records.stream().map(r -> r.getTotalValue()).reduce(BigDecimal.ZERO, BigDecimal::add);
         long count = records.size();

@@ -10,6 +10,7 @@ import com.trinusphere.beebite.domain.catalog.repository.ProductComboComponentRe
 import com.trinusphere.beebite.domain.catalog.repository.ProductRepository;
 import com.trinusphere.beebite.domain.kds.entity.ProductionTask;
 import com.trinusphere.beebite.domain.kds.repository.ProductionTaskRepository;
+import com.trinusphere.beebite.domain.kds.valueobject.TaskStatus;
 import com.trinusphere.beebite.domain.order.entity.Order;
 import com.trinusphere.beebite.domain.order.entity.OrderItem;
 import com.trinusphere.beebite.domain.order.exception.OrderNotFoundException;
@@ -48,7 +49,9 @@ public class DispatchOrderToKdsUseCase {
                 .orElseThrow(() -> new OrderNotFoundException(orderId.toString()));
         StoreGuard.enforce(order, storeId);
 
-        List<ProductionTask> existingTasks = taskRepository.findByOrderId(orderId);
+        List<ProductionTask> existingTasks = taskRepository.findByOrderId(orderId).stream()
+                .filter(t -> t.getStatus() != TaskStatus.CANCELED)
+                .collect(Collectors.toList());
         if (!existingTasks.isEmpty()) {
             return existingTasks.stream()
                     .map(ProductionTaskDtoMapper::toResponse)
@@ -78,13 +81,19 @@ public class DispatchOrderToKdsUseCase {
                     List<UUID> compProductIds = components.stream()
                             .map(ProductComboComponent::getComponentProductId)
                             .collect(Collectors.toList());
-                    Map<UUID, Product> compMap = productRepository.findAllById(compProductIds).stream()
-                            .collect(Collectors.toMap(Product::getId, p -> p));
+                    List<Product> contextualComponents = productRepository.findAllByIdInStore(compProductIds, storeId);
+                    List<Product> resolvedComponents = !contextualComponents.isEmpty()
+                            ? contextualComponents
+                            : productRepository.findAllById(compProductIds);
+                    Map<UUID, Product> compMap = resolvedComponents.stream()
+                            .collect(Collectors.toMap(Product::getId, p -> p, (a, b) -> a));
 
                     for (ProductComboComponent comp : components) {
                         Product compProduct = compMap.get(comp.getComponentProductId());
                         String compName = compProduct != null ? compProduct.getName() : "Item do Combo";
-                        UUID compSector = compProduct != null ? compProduct.getProductionSectorId() : null;
+                        UUID compSector = compProduct != null && compProduct.getProductionSectorId() != null
+                                ? compProduct.getProductionSectorId()
+                                : product.getProductionSectorId();
                         int totalQty = item.getQuantity() * comp.getQuantity();
 
                         ProductionTask task = new ProductionTask(

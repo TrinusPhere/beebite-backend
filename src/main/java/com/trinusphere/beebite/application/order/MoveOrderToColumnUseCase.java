@@ -54,6 +54,7 @@ public class MoveOrderToColumnUseCase {
         Order saved = tx.execute(() -> {
             var order = StoreGuard
                     .enforce(repo.findById(id).orElseThrow(() -> new OrderNotFoundException(id.toString())), storeId);
+            OrderStatus previousStatus = order.getStatus();
             service.moveToColumn(order, OrderStatus.valueOf(targetStatus));
             var result = repo.save(order);
             publisher.publishIfFinalized(result);
@@ -65,7 +66,11 @@ public class MoveOrderToColumnUseCase {
                 if (settings.getDispatchMode() == DispatchMode.AUTO) {
                     dispatchOrderToKdsUseCase.execute(storeId, result.getId());
                 }
-            } else if (result.getStatus() == OrderStatus.EM_ROTA || result.getStatus() == OrderStatus.ENTREGUE || result.getStatus() == OrderStatus.FINALIZADO || result.getStatus() == OrderStatus.CANCELADO) {
+            } else if (result.getStatus() == OrderStatus.EM_ROTA
+                    || result.getStatus() == OrderStatus.ENTREGUE
+                    || result.getStatus() == OrderStatus.FINALIZADO
+                    || result.getStatus() == OrderStatus.CANCELADO
+                    || (previousStatus == OrderStatus.PREPARO && result.getStatus() == OrderStatus.ANALISE)) {
                 if (cancelProductionTasksByOrderUseCase != null) {
                     cancelProductionTasksByOrderUseCase.execute(storeId, result.getId());
                 }

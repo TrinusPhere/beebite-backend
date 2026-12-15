@@ -49,6 +49,14 @@ public class GetDashboardUseCase {
     }
 
     public DashboardResponse execute(UUID storeId, String period, LocalDate customStartDate, LocalDate customEndDate) {
+        return executeForStores(List.of(storeId), period, customStartDate, customEndDate);
+    }
+
+    public DashboardResponse executeForStores(List<UUID> storeIds, String period, LocalDate customStartDate,
+            LocalDate customEndDate) {
+        if (storeIds == null || storeIds.isEmpty()) {
+            return new DashboardResponse(List.of(), List.of(), List.of(), LocalDateTime.now());
+        }
         String p = period != null ? period.toLowerCase().trim() : "daily";
         LocalDate today = LocalDate.now();
 
@@ -96,18 +104,23 @@ public class GetDashboardUseCase {
                 break;
         }
 
+        final LocalDate queryStart = start;
+        final LocalDate queryEnd = end;
+        final LocalDate queryPrevStart = prevStart;
+        final LocalDate queryPrevEnd = prevEnd;
+
         // ── KPI 1: Vendas ──
-        List<FinancialRecord> currentRecords = financialRecordRepository
-                .findByStoreIdAndDateRange(storeId, start, end)
-                .stream().filter(r -> r.getStatus() == FinancialStatus.CONCLUIDO).toList();
+        List<FinancialRecord> currentRecords = storeIds.stream()
+                .flatMap(sid -> financialRecordRepository.findByStoreIdAndDateRange(sid, queryStart, queryEnd).stream())
+                .filter(r -> r.getStatus() == FinancialStatus.CONCLUIDO).toList();
 
         BigDecimal currentRevenue = currentRecords.stream()
                 .map(FinancialRecord::getTotalValue)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        List<FinancialRecord> prevRecords = financialRecordRepository
-                .findByStoreIdAndDateRange(storeId, prevStart, prevEnd)
-                .stream().filter(r -> r.getStatus() == FinancialStatus.CONCLUIDO).toList();
+        List<FinancialRecord> prevRecords = storeIds.stream()
+                .flatMap(sid -> financialRecordRepository.findByStoreIdAndDateRange(sid, queryPrevStart, queryPrevEnd).stream())
+                .filter(r -> r.getStatus() == FinancialStatus.CONCLUIDO).toList();
 
         BigDecimal prevRevenue = prevRecords.stream()
                 .map(FinancialRecord::getTotalValue)
@@ -116,19 +129,24 @@ public class GetDashboardUseCase {
         String revenueChange = calculateChange(currentRevenue, prevRevenue);
 
         // ── KPI 2: Novos clientes ──
-        long newCustomersCurrent;
-        long newCustomersPrev;
+        long newCustomersCurrent = 0;
+        long newCustomersPrev = 0;
 
         if (p.equals("daily") && start.equals(today)) {
-            newCustomersCurrent = customerRepository.countByStoreIdAndCreatedSince(storeId, today.atStartOfDay());
-            newCustomersPrev = Math.max(0,
-                    customerRepository.countByStoreIdAndCreatedSince(storeId, today.minusDays(1).atStartOfDay())
-                            - newCustomersCurrent);
+            for (UUID sid : storeIds) {
+                long cur = customerRepository.countByStoreIdAndCreatedSince(sid, today.atStartOfDay());
+                long prev = Math.max(0,
+                        customerRepository.countByStoreIdAndCreatedSince(sid, today.minusDays(1).atStartOfDay()) - cur);
+                newCustomersCurrent += cur;
+                newCustomersPrev += prev;
+            }
         } else {
-            newCustomersCurrent = customerRepository.countByStoreIdAndCreatedBetween(storeId, start.atStartOfDay(),
-                    end.atTime(23, 59, 59, 999999999));
-            newCustomersPrev = customerRepository.countByStoreIdAndCreatedBetween(storeId, prevStart.atStartOfDay(),
-                    prevEnd.atTime(23, 59, 59, 999999999));
+            for (UUID sid : storeIds) {
+                newCustomersCurrent += customerRepository.countByStoreIdAndCreatedBetween(sid, start.atStartOfDay(),
+                        end.atTime(23, 59, 59, 999999999));
+                newCustomersPrev += customerRepository.countByStoreIdAndCreatedBetween(sid, prevStart.atStartOfDay(),
+                        prevEnd.atTime(23, 59, 59, 999999999));
+            }
         }
 
         String customersChange = calculateChange(BigDecimal.valueOf(newCustomersCurrent),
@@ -137,23 +155,39 @@ public class GetDashboardUseCase {
         // ── KPI 3: Pedidos ──
         List<Order> currentOrders;
         int currentOrderCount;
-        int prevOrderCount;
+        int prevOrderCount = 0;
         String ordersLabel;
 
         if (p.equals("daily") && start.equals(today)) {
-            currentOrders = orderRepository.findActiveKanbanOrdersByStoreId(storeId, today.atStartOfDay());
+            currentOrders = storeIds.stream()
+                    .flatMap(sid -> orderRepository.findActiveKanbanOrdersByStoreId(sid, today.atStartOfDay()).stream())
+                    .sorted((a, b) -> {
+                        if (a.getCreatedAt() == null || b.getCreatedAt() == null) return 0;
+                        return b.getCreatedAt().compareTo(a.getCreatedAt());
+                    })
+                    .toList();
             currentOrderCount = currentOrders.size();
-            List<Order> yesterdayOrders = orderRepository.findActiveKanbanOrdersByStoreId(storeId,
-                    today.minusDays(1).atStartOfDay());
-            prevOrderCount = Math.max(yesterdayOrders.size() - currentOrderCount, 0);
+            for (UUID sid : storeIds) {
+                List<Order> yesterdayOrders = orderRepository.findActiveKanbanOrdersByStoreId(sid,
+                        today.minusDays(1).atStartOfDay());
+                int todayForStore = (int) currentOrders.stream().filter(o -> sid.equals(o.getStoreId())).count();
+                prevOrderCount += Math.max(yesterdayOrders.size() - todayForStore, 0);
+            }
             ordersLabel = "Pedidos Ativos";
         } else {
-            currentOrders = orderRepository.findByStoreIdAndDateRange(storeId, start.atStartOfDay(),
-                    end.atTime(23, 59, 59, 999999999));
+            currentOrders = storeIds.stream()
+                    .flatMap(sid -> orderRepository.findByStoreIdAndDateRange(sid, queryStart.atStartOfDay(),
+                            queryEnd.atTime(23, 59, 59, 999999999)).stream())
+                    .sorted((a, b) -> {
+                        if (a.getCreatedAt() == null || b.getCreatedAt() == null) return 0;
+                        return b.getCreatedAt().compareTo(a.getCreatedAt());
+                    })
+                    .toList();
             currentOrderCount = currentOrders.size();
-            List<Order> prevPeriodOrders = orderRepository.findByStoreIdAndDateRange(storeId, prevStart.atStartOfDay(),
-                    prevEnd.atTime(23, 59, 59, 999999999));
-            prevOrderCount = prevPeriodOrders.size();
+            for (UUID sid : storeIds) {
+                prevOrderCount += orderRepository.findByStoreIdAndDateRange(sid, prevStart.atStartOfDay(),
+                        prevEnd.atTime(23, 59, 59, 999999999)).size();
+            }
             ordersLabel = "Total Pedidos";
         }
 
@@ -189,8 +223,9 @@ public class GetDashboardUseCase {
                 .toList();
 
         // ── Equipe de entrega ──
-        List<DashboardResponse.DriverStatus> deliveryTeam = deliveryDriverRepository.findAllByStoreId(storeId, 0, 100)
-                .getContent().stream().map(driver -> new DashboardResponse.DriverStatus(driver.getId(),
+        List<DashboardResponse.DriverStatus> deliveryTeam = storeIds.stream()
+                .flatMap(sid -> deliveryDriverRepository.findAllByStoreId(sid, 0, 100).getContent().stream())
+                .map(driver -> new DashboardResponse.DriverStatus(driver.getId(),
                         driver.getName(), driver.getStatus().name()))
                 .toList();
 

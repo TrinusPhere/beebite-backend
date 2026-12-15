@@ -12,6 +12,7 @@ import com.trinusphere.beebite.application.auth.dto.LoginRequest;
 import com.trinusphere.beebite.application.auth.dto.LoginResponse;
 import com.trinusphere.beebite.application.auth.dto.UpdateProfileRequest;
 import com.trinusphere.beebite.application.auth.dto.UserResponse;
+import com.trinusphere.beebite.application.auth.port.PasswordTransportCipher;
 import io.quarkus.security.Authenticated;
 import jakarta.annotation.security.PermitAll;
 import jakarta.annotation.security.RolesAllowed;
@@ -43,6 +44,8 @@ public class AuthResource extends BaseResource {
     GrantUserStoreAccessUseCase grantUserStoreAccessUseCase;
     @Inject
     UpdateMyProfileUseCase updateMyProfileUseCase;
+    @Inject
+    PasswordTransportCipher passwordTransportCipher;
 
     @ConfigProperty(name = "biteflow.auth.cookie.secure", defaultValue = "true")
     boolean cookieSecure;
@@ -76,6 +79,19 @@ public class AuthResource extends BaseResource {
             return NewCookie.SameSite.LAX;
         }
         return NewCookie.SameSite.valueOf(cookieSameSite.trim().toUpperCase());
+    }
+
+    /**
+     * GET /api/v1/auth/public-key — chave pública RSA para cifrar senhas no transporte (público)
+     */
+    @GET
+    @Path("/public-key")
+    @PermitAll
+    public Response publicKey() {
+        return Response.ok(java.util.Map.of(
+                "algorithm", "RSA-OAEP-256",
+                "publicKey", passwordTransportCipher.getPublicKeyPem()
+        )).build();
     }
 
     /**

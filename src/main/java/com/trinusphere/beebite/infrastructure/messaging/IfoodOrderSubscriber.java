@@ -2,6 +2,10 @@ package com.trinusphere.beebite.infrastructure.messaging;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.trinusphere.beebite.application.kds.DispatchOrderToKdsUseCase;
+import com.trinusphere.beebite.domain.kds.entity.KdsSettings;
+import com.trinusphere.beebite.domain.kds.repository.KdsSettingsRepository;
+import com.trinusphere.beebite.domain.kds.valueobject.DispatchMode;
 import com.trinusphere.beebite.domain.order.entity.Order;
 import com.trinusphere.beebite.domain.order.entity.OrderItem;
 import com.trinusphere.beebite.domain.order.repository.OrderRepository;
@@ -87,6 +91,12 @@ public class IfoodOrderSubscriber {
 
     @Inject
     ConversationRepository conversationRepository;
+
+    @Inject
+    DispatchOrderToKdsUseCase dispatchOrderToKdsUseCase;
+
+    @Inject
+    KdsSettingsRepository kdsSettingsRepository;
 
     @Inject
     ObjectMapper objectMapper;
@@ -218,8 +228,23 @@ public class IfoodOrderSubscriber {
             order.setDeliveryCost(new BigDecimal(root.get("deliveryFee").asText()));
         }
 
-        orderRepository.save(order);
-        LOG.infof("[IFOOD-SUB] Pedido iFood criado: displayId=%s storeId=%s", displayId, storeId);
+        boolean hasPaymentInfo = (root.hasNonNull("paymentMethod") && !root.get("paymentMethod").asText().isBlank())
+                || (root.has("payments") && root.get("payments").isArray() && !root.get("payments").isEmpty());
+        if (hasPaymentInfo) {
+            order.changeStatus(OrderStatus.PREPARO);
+        }
+
+        Order savedOrder = orderRepository.save(order);
+        if (savedOrder.getStatus() == OrderStatus.PREPARO && dispatchOrderToKdsUseCase != null) {
+            KdsSettings settings = kdsSettingsRepository != null
+                    ? kdsSettingsRepository.findByStoreId(storeId).orElseGet(() -> KdsSettings.createDefault(storeId))
+                    : KdsSettings.createDefault(storeId);
+            if (settings.getDispatchMode() == DispatchMode.AUTO) {
+                dispatchOrderToKdsUseCase.execute(storeId, savedOrder.getId());
+            }
+        }
+        LOG.infof("[IFOOD-SUB] Pedido iFood criado: displayId=%s storeId=%s status=%s", displayId, storeId,
+                savedOrder.getStatus());
     }
 
     void updateIfoodOrderStatus(String payload) throws Exception {

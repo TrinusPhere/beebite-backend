@@ -62,6 +62,7 @@ public class BatchMoveOrdersUseCase {
             List<Order> list = new ArrayList<>();
             for (var order : orders) {
                 StoreGuard.enforce(order, storeId);
+                OrderStatus previousStatus = order.getStatus();
                 service.moveToColumn(order, target);
                 var saved = repo.save(order);
                 publisher.publishIfFinalized(saved);
@@ -73,7 +74,11 @@ public class BatchMoveOrdersUseCase {
                     if (settings.getDispatchMode() == DispatchMode.AUTO) {
                         dispatchOrderToKdsUseCase.execute(storeId, saved.getId());
                     }
-                } else if (saved.getStatus() == OrderStatus.EM_ROTA || saved.getStatus() == OrderStatus.ENTREGUE || saved.getStatus() == OrderStatus.FINALIZADO || saved.getStatus() == OrderStatus.CANCELADO) {
+                } else if (saved.getStatus() == OrderStatus.EM_ROTA
+                        || saved.getStatus() == OrderStatus.ENTREGUE
+                        || saved.getStatus() == OrderStatus.FINALIZADO
+                        || saved.getStatus() == OrderStatus.CANCELADO
+                        || (previousStatus == OrderStatus.PREPARO && saved.getStatus() == OrderStatus.ANALISE)) {
                     if (cancelProductionTasksByOrderUseCase != null) {
                         cancelProductionTasksByOrderUseCase.execute(storeId, saved.getId());
                     }

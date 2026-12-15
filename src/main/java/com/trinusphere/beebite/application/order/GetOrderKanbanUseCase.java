@@ -7,6 +7,8 @@ import com.trinusphere.beebite.domain.cash.valueobject.CashSessionStatus;
 import com.trinusphere.beebite.domain.order.entity.Order;
 import com.trinusphere.beebite.domain.order.repository.OrderRepository;
 import com.trinusphere.beebite.domain.order.valueobject.OrderStatus;
+import com.trinusphere.beebite.domain.store.entity.Store;
+import com.trinusphere.beebite.domain.store.repository.StoreRepository;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
@@ -24,15 +26,22 @@ public class GetOrderKanbanUseCase {
 
     private final OrderRepository orderRepository;
     private final CashSessionRepository cashSessionRepository;
+    private final StoreRepository storeRepository;
 
     public GetOrderKanbanUseCase(OrderRepository orderRepository) {
-        this(orderRepository, null);
+        this(orderRepository, null, null);
+    }
+
+    public GetOrderKanbanUseCase(OrderRepository orderRepository, CashSessionRepository cashSessionRepository) {
+        this(orderRepository, cashSessionRepository, null);
     }
 
     @Inject
-    public GetOrderKanbanUseCase(OrderRepository orderRepository, CashSessionRepository cashSessionRepository) {
+    public GetOrderKanbanUseCase(OrderRepository orderRepository, CashSessionRepository cashSessionRepository,
+            StoreRepository storeRepository) {
         this.orderRepository = orderRepository;
         this.cashSessionRepository = cashSessionRepository;
+        this.storeRepository = storeRepository;
     }
 
     public OrderKanbanResponse listKanban(UUID storeId, String typeFilter) {
@@ -51,10 +60,9 @@ public class GetOrderKanbanUseCase {
             ));
         }
 
-        // Se houver sessão aberta, busca apenas pedidos criados a partir da abertura daquele caixa específico
-        LocalDateTime since = openSessions.isEmpty()
-                ? java.time.LocalDate.now().atStartOfDay()
-                : openSessions.stream().map(CashSession::getOpenedAt).min(LocalDateTime::compareTo).get();
+        // Respeita o horário de funcionamento da loja: mantém pedidos durante todo o expediente
+        // (inclusive madrugada após 00:00) e remove do Kanban somente após o encerramento do expediente.
+        LocalDateTime since = resolveKanbanSince(storeId, openSessions);
 
         List<Order> activeOrders = orderRepository.findActiveKanbanOrdersByStoreId(storeId, since);
 
@@ -86,6 +94,20 @@ public class GetOrderKanbanUseCase {
                         finishedAndCancelled));
 
         return new OrderKanbanResponse(columns);
+    }
+
+    private LocalDateTime resolveKanbanSince(UUID storeId, List<CashSession> openSessions) {
+        if (storeRepository != null) {
+            String openingHours = storeRepository.findById(storeId)
+                    .map(Store::getOpeningHours)
+                    .orElse(null);
+            if (openingHours != null && !openingHours.isBlank()) {
+                return OperatingWindowDisplayIdResolver.resolveKanbanSince(openingHours, LocalDateTime.now());
+            }
+        }
+        return openSessions.isEmpty()
+                ? LocalDateTime.now().toLocalDate().atStartOfDay()
+                : openSessions.stream().map(CashSession::getOpenedAt).min(LocalDateTime::compareTo).get();
     }
 
     private OrderKanbanResponse.KanbanColumn buildColumn(String id, String title, String icon, List<Order> orders) {

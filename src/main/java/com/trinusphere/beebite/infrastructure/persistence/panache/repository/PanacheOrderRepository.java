@@ -128,7 +128,7 @@ public class PanacheOrderRepository implements OrderRepository {
     @Override
     @Transactional
     public void resetDisplayIdSequence() {
-        em.createNativeQuery("ALTER SEQUENCE order_display_id_seq RESTART WITH 1001").executeUpdate();
+        em.createNativeQuery("ALTER SEQUENCE order_display_id_seq RESTART WITH 1").executeUpdate();
     }
 
     private Order toDomainFull(OrderEntity e) {

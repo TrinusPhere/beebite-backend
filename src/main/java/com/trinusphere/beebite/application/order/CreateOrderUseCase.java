@@ -1,6 +1,13 @@
 package com.trinusphere.beebite.application.order;
 
+import com.trinusphere.beebite.application.kds.DispatchOrderToKdsUseCase;
 import com.trinusphere.beebite.application.order.dto.*;
+import com.trinusphere.beebite.domain.cash.exception.NoOpenSessionException;
+import com.trinusphere.beebite.domain.cash.repository.CashSessionRepository;
+import com.trinusphere.beebite.domain.cash.valueobject.CashSessionStatus;
+import com.trinusphere.beebite.domain.kds.entity.KdsSettings;
+import com.trinusphere.beebite.domain.kds.repository.KdsSettingsRepository;
+import com.trinusphere.beebite.domain.kds.valueobject.DispatchMode;
 import com.trinusphere.beebite.domain.catalog.entity.Ingredient;
 import com.trinusphere.beebite.domain.catalog.entity.ModifierGroup;
 import com.trinusphere.beebite.domain.catalog.entity.ModifierOption;
@@ -13,10 +20,13 @@ import com.trinusphere.beebite.domain.order.entity.*;
 import com.trinusphere.beebite.domain.order.exception.InvalidPaymentMethodException;
 import com.trinusphere.beebite.domain.order.repository.OrderRepository;
 import com.trinusphere.beebite.domain.order.valueobject.*;
+import com.trinusphere.beebite.domain.store.entity.Store;
+import com.trinusphere.beebite.domain.store.repository.StoreRepository;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -27,23 +37,59 @@ public class CreateOrderUseCase {
     private final ProductRepository productRepository;
     private final ModifierGroupRepository modifierGroupRepository;
     private final IngredientRepository ingredientRepository;
+    private final CashSessionRepository cashSessionRepository;
+    private final DispatchOrderToKdsUseCase dispatchOrderToKdsUseCase;
+    private final KdsSettingsRepository kdsSettingsRepository;
+    private final StoreRepository storeRepository;
+
+    public CreateOrderUseCase(OrderRepository orderRepository, ProductRepository productRepository,
+            ModifierGroupRepository modifierGroupRepository, IngredientRepository ingredientRepository) {
+        this(orderRepository, productRepository, modifierGroupRepository, ingredientRepository, null, null, null, null);
+    }
+
+    public CreateOrderUseCase(OrderRepository orderRepository, ProductRepository productRepository,
+            ModifierGroupRepository modifierGroupRepository, IngredientRepository ingredientRepository,
+            CashSessionRepository cashSessionRepository) {
+        this(orderRepository, productRepository, modifierGroupRepository, ingredientRepository, cashSessionRepository,
+                null, null, null);
+    }
 
     @Inject
     public CreateOrderUseCase(OrderRepository orderRepository, ProductRepository productRepository,
-            ModifierGroupRepository modifierGroupRepository, IngredientRepository ingredientRepository) {
+            ModifierGroupRepository modifierGroupRepository, IngredientRepository ingredientRepository,
+            CashSessionRepository cashSessionRepository, DispatchOrderToKdsUseCase dispatchOrderToKdsUseCase,
+            KdsSettingsRepository kdsSettingsRepository, StoreRepository storeRepository) {
         this.orderRepository = orderRepository;
         this.productRepository = productRepository;
         this.modifierGroupRepository = modifierGroupRepository;
         this.ingredientRepository = ingredientRepository;
+        this.cashSessionRepository = cashSessionRepository;
+        this.dispatchOrderToKdsUseCase = dispatchOrderToKdsUseCase;
+        this.kdsSettingsRepository = kdsSettingsRepository;
+        this.storeRepository = storeRepository;
     }
 
     public OrderResponse create(UUID storeId, CreateOrderRequest request) {
-        Order order = new Order(storeId, OrderType.valueOf(request.type()),
-                parsePaymentMethod(request.paymentMethod()));
+        if (cashSessionRepository != null) {
+            boolean hasOpenSession = !cashSessionRepository
+                    .findByStoreIdAndStatus(storeId, CashSessionStatus.OPEN)
+                    .isEmpty();
+            if (!hasOpenSession) {
+                throw new NoOpenSessionException(
+                        "Caixa fechado. Abra uma sessão de caixa antes de registrar novos pedidos.");
+            }
+        }
+        boolean hasPaymentInfo = hasValidPaymentInfo(request.paymentMethod());
+        PaymentMethod resolvedPayment = hasPaymentInfo
+                ? parsePaymentMethod(request.paymentMethod())
+                : PaymentMethod.DINHEIRO;
+        Order order = new Order(storeId, OrderType.valueOf(request.type()), resolvedPayment);
         order.defineContext(request.operation(), request.channel(), request.serviceType(), request.source());
+        if (hasPaymentInfo) {
+            order.changeStatus(OrderStatus.PREPARO);
+        }
 
-        long displayIdNum = orderRepository.getNextDisplayIdSequence();
-        order.setDisplayId(String.valueOf(displayIdNum));
+        order.setDisplayId(resolveNextDisplayId(storeId));
 
         if (request.customer() != null) {
             if (request.customer().id() != null && !request.customer().id().isBlank()) {
@@ -128,8 +174,47 @@ public class CreateOrderUseCase {
         }
 
         order.recalculateTotals();
+        if (!hasPaymentInfo) {
+            String baseNotes = order.getNotes() != null && !order.getNotes().isBlank()
+                    ? order.getNotes().trim() + " | "
+                    : "";
+            order.updateNotes(baseNotes + "[Pagamento pendente de confirmação]");
+        }
         Order saved = orderRepository.save(order);
+
+        if (saved.getStatus() == OrderStatus.PREPARO && dispatchOrderToKdsUseCase != null) {
+            KdsSettings settings = kdsSettingsRepository != null
+                    ? kdsSettingsRepository.findByStoreId(storeId).orElseGet(() -> KdsSettings.createDefault(storeId))
+                    : KdsSettings.createDefault(storeId);
+            if (settings.getDispatchMode() == DispatchMode.AUTO) {
+                dispatchOrderToKdsUseCase.execute(storeId, saved.getId());
+            }
+        }
+
         return OrderDtoMapper.toResponse(saved);
+    }
+
+    private String resolveNextDisplayId(UUID storeId) {
+        if (storeRepository != null) {
+            LocalDateTime now = LocalDateTime.now();
+            String openingHours = storeRepository.findById(storeId)
+                    .map(Store::getOpeningHours)
+                    .orElse(null);
+            LocalDateTime windowStart = OperatingWindowDisplayIdResolver.resolveWindowStart(openingHours, now);
+            List<Order> ordersInWindow = orderRepository.findByStoreIdAndDateRange(
+                    storeId, windowStart, now.plusMinutes(1));
+            return OperatingWindowDisplayIdResolver.nextDisplayId(ordersInWindow);
+        }
+        long displayIdNum = orderRepository.getNextDisplayIdSequence();
+        return String.format("%04d", displayIdNum);
+    }
+
+    static boolean hasValidPaymentInfo(String value) {
+        if (value == null || value.isBlank()) {
+            return false;
+        }
+        String normalized = value.trim().toUpperCase();
+        return !normalized.equals("PENDENTE") && !normalized.equals("NAO_INFORMADO");
     }
 
     static PaymentMethod parsePaymentMethod(String value) {

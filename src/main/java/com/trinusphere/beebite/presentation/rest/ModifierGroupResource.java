@@ -19,7 +19,7 @@ import java.util.UUID;
 @Produces(MediaType.APPLICATION_JSON)
 @Consumes(MediaType.APPLICATION_JSON)
 
-@RolesAllowed({ "ADMIN", "GERENTE" })
+@RolesAllowed({ "ADMIN", "GERENTE", "CAIXA" })
 public class ModifierGroupResource extends BaseResource {
 
     @Inject
@@ -33,14 +33,14 @@ public class ModifierGroupResource extends BaseResource {
     @Inject
     ListModifierGroupsUseCase listUseCase;
 
-    @PermissionsAllowed("produtos")
+    @PermissionsAllowed({ "produtos", "pedidos" })
     @GET
     public Response list(@QueryParam("page") @DefaultValue("0") int page,
             @QueryParam("size") @DefaultValue("10") int size) {
         return Response.ok(listUseCase.execute(getStoreId(), page, size)).build();
     }
 
-    @PermissionsAllowed("produtos")
+    @PermissionsAllowed({ "produtos", "pedidos" })
     @GET
     @Path("/{id}")
     public Response getById(@PathParam("id") UUID id) {

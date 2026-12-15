@@ -3,6 +3,7 @@ package com.trinusphere.beebite.application.auth;
 import com.trinusphere.beebite.application.auth.dto.CreateUserRequest;
 import com.trinusphere.beebite.application.auth.dto.UserResponse;
 import com.trinusphere.beebite.application.auth.port.PasswordEncoder;
+import com.trinusphere.beebite.application.auth.port.PasswordTransportCipher;
 import com.trinusphere.beebite.domain.auth.entity.User;
 import com.trinusphere.beebite.domain.auth.entity.UserStoreAccess;
 import com.trinusphere.beebite.domain.auth.exception.UserAlreadyExistsException;
@@ -24,16 +25,25 @@ public class CreateUserUseCase {
     private final PasswordEncoder passwordEncoder;
     private final UserStoreAccessRepository userStoreAccessRepository;
     private final StoreRepository storeRepository;
+    private final PasswordTransportCipher passwordTransportCipher;
 
     public CreateUserUseCase(UserRepository userRepository, PasswordEncoder passwordEncoder) {
-        this(userRepository, passwordEncoder, null, null);
+        this(userRepository, passwordEncoder, null, null, null);
     }
 
     public CreateUserUseCase(
             UserRepository userRepository,
             PasswordEncoder passwordEncoder,
             UserStoreAccessRepository userStoreAccessRepository) {
-        this(userRepository, passwordEncoder, userStoreAccessRepository, null);
+        this(userRepository, passwordEncoder, userStoreAccessRepository, null, null);
+    }
+
+    public CreateUserUseCase(
+            UserRepository userRepository,
+            PasswordEncoder passwordEncoder,
+            UserStoreAccessRepository userStoreAccessRepository,
+            StoreRepository storeRepository) {
+        this(userRepository, passwordEncoder, userStoreAccessRepository, storeRepository, null);
     }
 
     @Inject
@@ -41,11 +51,13 @@ public class CreateUserUseCase {
             UserRepository userRepository,
             PasswordEncoder passwordEncoder,
             UserStoreAccessRepository userStoreAccessRepository,
-            StoreRepository storeRepository) {
+            StoreRepository storeRepository,
+            PasswordTransportCipher passwordTransportCipher) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.userStoreAccessRepository = userStoreAccessRepository;
         this.storeRepository = storeRepository;
+        this.passwordTransportCipher = passwordTransportCipher;
     }
 
     public UserResponse execute(UUID storeId, CreateUserRequest request) {
@@ -65,7 +77,10 @@ public class CreateUserUseCase {
         List<Permission> permissions = UserGovernanceSupport.resolvePermissions(role, request.permissions(), false);
         UUID homeStoreId = targetStores.contains(storeId) ? storeId : targetStores.get(0);
 
-        String hashed = passwordEncoder.hash(request.password());
+        String rawPassword = passwordTransportCipher != null
+                ? passwordTransportCipher.decryptIfEncrypted(request.password())
+                : request.password();
+        String hashed = passwordEncoder.hash(rawPassword);
         User user = new User(homeStoreId, request.name().trim(), cleanLogin, hashed, role, permissions);
         User saved = userRepository.save(user);
 

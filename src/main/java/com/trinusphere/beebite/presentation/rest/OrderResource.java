@@ -1,5 +1,6 @@
 package com.trinusphere.beebite.presentation.rest;
 
+import com.trinusphere.beebite.application.fiscal.dto.EmitNfceRequest;
 import com.trinusphere.beebite.application.order.*;
 import com.trinusphere.beebite.application.order.dto.*;
 import com.trinusphere.beebite.application.printing.PrintOrderUseCase;
@@ -122,8 +123,18 @@ public class OrderResource extends BaseResource {
     @PermissionsAllowed("pedidos")
     @POST
     @Path("/{id}/nfe")
-    public Response emitNfe(@PathParam("id") UUID id) {
-        return Response.ok(emitOrderNfeUseCase.execute(getStoreId(), id)).build();
+    public Response emitNfe(@PathParam("id") UUID id, EmitNfceRequest request) {
+        String cpf = request != null ? request.customerCpf() : null;
+        return Response.ok(emitOrderNfeUseCase.execute(getStoreId(), id, cpf)).build();
+    }
+
+    @PermissionsAllowed("pedidos")
+    @GET
+    @Path("/{id}/nfe")
+    public Response getNfe(@PathParam("id") UUID id) {
+        return emitOrderNfeUseCase.getLatestForOrder(getStoreId(), id)
+                .map(doc -> Response.ok(doc).build())
+                .orElseGet(() -> Response.status(Response.Status.NOT_FOUND).build());
     }
 
     @PermissionsAllowed("pedidos")

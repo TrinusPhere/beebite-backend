@@ -19,7 +19,7 @@ import java.util.UUID;
 @Produces(MediaType.APPLICATION_JSON)
 @Consumes(MediaType.APPLICATION_JSON)
 
-@RolesAllowed({ "ADMIN", "GERENTE" })
+@RolesAllowed({ "ADMIN", "GERENTE", "CAIXA" })
 public class AdditionalResource extends BaseResource {
 
     @Inject
@@ -33,7 +33,7 @@ public class AdditionalResource extends BaseResource {
     @Inject
     ToggleAdditionalStatusUseCase toggleUseCase;
 
-    @PermissionsAllowed("produtos")
+    @PermissionsAllowed({ "produtos", "pedidos" })
     @GET
     public Response list(@QueryParam("page") @DefaultValue("0") int page,
             @QueryParam("size") @DefaultValue("10") int size) {

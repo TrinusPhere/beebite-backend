@@ -39,6 +39,9 @@ public class ListCompletedProductionTasksUseCase {
             StoreGuard.enforce(station, storeId);
             sectorIds = station.getSectorIds();
             isExpedition = station.isExpedition();
+            if (!isExpedition && (sectorIds == null || sectorIds.isEmpty())) {
+                return List.of();
+            }
         }
 
         int max = limit > 0 ? limit : 50;

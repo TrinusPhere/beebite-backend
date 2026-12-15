@@ -28,11 +28,16 @@ public class GetPaymentMethodsReportUseCase {
     }
 
     public PaymentMethodReportResponse execute(UUID storeId, long startEpoch, long endEpoch) {
+        return executeForStores(List.of(storeId), startEpoch, endEpoch);
+    }
+
+    public PaymentMethodReportResponse executeForStores(List<UUID> storeIds, long startEpoch, long endEpoch) {
         LocalDate startDate = epochToLocalDate(startEpoch);
         LocalDate endDate = epochToLocalDate(endEpoch);
 
-        List<FinancialRecord> records = financialRecordRepository.findByStoreIdAndDateRange(storeId, startDate, endDate)
-                .stream().filter(r -> r.getStatus() == FinancialStatus.CONCLUIDO).toList();
+        List<FinancialRecord> records = storeIds.stream()
+                .flatMap(sid -> financialRecordRepository.findByStoreIdAndDateRange(sid, startDate, endDate).stream())
+                .filter(r -> r.getStatus() == FinancialStatus.CONCLUIDO).toList();
 
         Map<String, int[]> quantityMap = new LinkedHashMap<>();
         Map<String, BigDecimal> valueMap = new LinkedHashMap<>();
