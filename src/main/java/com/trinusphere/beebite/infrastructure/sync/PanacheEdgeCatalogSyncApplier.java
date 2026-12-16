@@ -47,6 +47,7 @@ public class PanacheEdgeCatalogSyncApplier implements EdgeCatalogSyncApplier {
         List<AdditionalSyncDto> additionals = queryAdditionals(catalogId, sinceTs);
         List<IngredientSyncDto> ingredients = queryIngredients(catalogId, sinceTs);
         List<ProductSyncDto> products = queryProducts(catalogId, sinceTs);
+        List<UserSyncDto> users = queryStoreUsers(storeId);
 
         return new EdgeCatalogDeltaResponse(
                 catalogId,
@@ -56,7 +57,8 @@ public class PanacheEdgeCatalogSyncApplier implements EdgeCatalogSyncApplier {
                 modifierGroups,
                 additionals,
                 ingredients,
-                products
+                products,
+                users
         );
     }
 
@@ -99,6 +101,12 @@ public class PanacheEdgeCatalogSyncApplier implements EdgeCatalogSyncApplier {
             Map<String, UUID> localSectors = catalogSupport.loadStoreSectorsByCode(edgeStoreId);
             for (ProductSyncDto p : delta.products()) {
                 applyProduct(edgeStoreId, catalogId, p, localSectors);
+                applied++;
+            }
+        }
+        if (delta.users() != null) {
+            for (UserSyncDto u : delta.users()) {
+                applyStoreUser(edgeStoreId, u);
                 applied++;
             }
         }
@@ -627,6 +635,140 @@ public class PanacheEdgeCatalogSyncApplier implements EdgeCatalogSyncApplier {
             ));
         }
         return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<UserSyncDto> queryStoreUsers(UUID storeId) {
+        List<Object[]> rows = em.createNativeQuery("""
+                SELECT DISTINCT
+                    u.id,
+                    u.name,
+                    u.login,
+                    u.password_hash,
+                    COALESCE(usa.role, u.role) AS effective_role,
+                    array_to_string(COALESCE(usa.permissions, u.permissions), ',') AS effective_permissions,
+                    u.active,
+                    u.updated_at,
+                    u.deleted_at
+                FROM users u
+                LEFT JOIN user_store_access usa
+                       ON usa.user_id = u.id AND usa.store_id = :storeId
+                WHERE u.role <> 'SUPER_ADMIN'
+                  AND (u.store_id = :storeId OR usa.store_id = :storeId)
+                ORDER BY u.login ASC
+                LIMIT 200
+                """)
+                .setParameter("storeId", storeId)
+                .getResultList();
+
+        List<UserSyncDto> out = new ArrayList<>();
+        for (Object[] r : rows) {
+            String permsCsv = str(r[5]);
+            List<String> perms = (permsCsv == null || permsCsv.isBlank())
+                    ? List.of()
+                    : Arrays.stream(permsCsv.split(","))
+                            .map(String::trim)
+                            .filter(s -> !s.isBlank())
+                            .toList();
+            out.add(new UserSyncDto(
+                    StoreCatalogContextSupport.toUuid(r[0]),
+                    str(r[1]),
+                    str(r[2]),
+                    str(r[3]),
+                    str(r[4]),
+                    perms,
+                    bool(r[6]),
+                    toInstant(r[7]),
+                    toLocalDateTime(r[8])
+            ));
+        }
+        return out;
+    }
+
+    private void applyStoreUser(UUID edgeStoreId, UserSyncDto u) {
+        if (u == null || u.id() == null || u.login() == null || u.login().isBlank()
+                || u.passwordHash() == null || u.passwordHash().isBlank()) {
+            return;
+        }
+        if ("SUPER_ADMIN".equalsIgnoreCase(u.role())) {
+            return;
+        }
+        String role = (u.role() != null && !u.role().isBlank()) ? u.role().trim().toUpperCase() : "CAIXA";
+        String permsCsv = (u.permissions() == null || u.permissions().isEmpty())
+                ? ""
+                : String.join(",", u.permissions());
+
+        // Se existir um usuário local antigo com o mesmo login e outro ID (ex.: seed local 'admin'),
+        // atualiza o registro existente para não colidir com o índice único idx_users_login_unique.
+        @SuppressWarnings("unchecked")
+        List<Object> existingByLogin = em.createNativeQuery(
+                "SELECT id FROM users WHERE login = :login AND deleted_at IS NULL LIMIT 1")
+                .setParameter("login", u.login().trim())
+                .getResultList();
+
+        UUID targetUserId = u.id();
+        if (!existingByLogin.isEmpty()) {
+            UUID foundId = StoreCatalogContextSupport.toUuid(existingByLogin.get(0));
+            if (foundId != null && !foundId.equals(u.id())) {
+                targetUserId = foundId;
+            }
+        }
+
+        em.createNativeQuery("""
+                INSERT INTO users (id, store_id, name, login, password_hash, role, permissions, active, created_at, updated_at, deleted_at)
+                VALUES (
+                    :id,
+                    :storeId,
+                    :name,
+                    :login,
+                    :passwordHash,
+                    :role,
+                    CASE WHEN :permsCsv = '' THEN ARRAY[]::TEXT[] ELSE string_to_array(:permsCsv, ',') END,
+                    :active,
+                    now(),
+                    now(),
+                    :deletedAt
+                )
+                ON CONFLICT (id) DO UPDATE SET
+                    name = EXCLUDED.name,
+                    login = EXCLUDED.login,
+                    password_hash = EXCLUDED.password_hash,
+                    role = EXCLUDED.role,
+                    permissions = EXCLUDED.permissions,
+                    active = EXCLUDED.active,
+                    deleted_at = EXCLUDED.deleted_at,
+                    updated_at = now()
+                """)
+                .setParameter("id", targetUserId)
+                .setParameter("storeId", edgeStoreId)
+                .setParameter("name", u.name() != null ? u.name() : u.login())
+                .setParameter("login", u.login().trim())
+                .setParameter("passwordHash", u.passwordHash())
+                .setParameter("role", role)
+                .setParameter("permsCsv", permsCsv)
+                .setParameter("active", u.active())
+                .setParameter("deletedAt", u.deletedAt())
+                .executeUpdate();
+
+        em.createNativeQuery("""
+                INSERT INTO user_store_access (id, user_id, store_id, role, permissions, created_at)
+                VALUES (
+                    gen_random_uuid(),
+                    :userId,
+                    :storeId,
+                    :role,
+                    CASE WHEN :permsCsv = '' THEN ARRAY[]::TEXT[] ELSE string_to_array(:permsCsv, ',') END,
+                    now()
+                )
+                ON CONFLICT (user_id, store_id) DO UPDATE SET
+                    role = EXCLUDED.role,
+                    permissions = EXCLUDED.permissions
+                """)
+                .setParameter("userId", targetUserId)
+                .setParameter("storeId", edgeStoreId)
+                .setParameter("role", role)
+                .setParameter("permsCsv", permsCsv)
+                .executeUpdate();
     }
 
     private static String str(Object o) {
