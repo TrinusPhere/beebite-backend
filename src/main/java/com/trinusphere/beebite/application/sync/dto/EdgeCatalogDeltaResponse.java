@@ -14,8 +14,20 @@ public record EdgeCatalogDeltaResponse(
         List<ModifierGroupSyncDto> modifierGroups,
         List<AdditionalSyncDto> additionals,
         List<IngredientSyncDto> ingredients,
-        List<ProductSyncDto> products
+        List<ProductSyncDto> products,
+        List<UserSyncDto> users
 ) {
+    public EdgeCatalogDeltaResponse(
+            UUID catalogId,
+            String catalogName,
+            Instant serverTimestamp,
+            List<CategorySyncDto> categories,
+            List<ModifierGroupSyncDto> modifierGroups,
+            List<AdditionalSyncDto> additionals,
+            List<IngredientSyncDto> ingredients,
+            List<ProductSyncDto> products) {
+        this(catalogId, catalogName, serverTimestamp, categories, modifierGroups, additionals, ingredients, products, List.of());
+    }
     public record CategorySyncDto(
             UUID id,
             String name,
@@ -109,6 +121,19 @@ public record EdgeCatalogDeltaResponse(
             UUID ingredientId,
             BigDecimal quantity,
             BigDecimal costSnapshot
+    ) {
+    }
+
+    public record UserSyncDto(
+            UUID id,
+            String name,
+            String login,
+            String passwordHash,
+            String role,
+            List<String> permissions,
+            boolean active,
+            Instant updatedAt,
+            LocalDateTime deletedAt
     ) {
     }
 }

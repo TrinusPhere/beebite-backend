@@ -46,6 +46,9 @@ public class GetEdgeCatalogDeltaUseCase {
 
         tokenValidator.validate(deviceToken, store);
 
-        return edgeCatalogSyncApplier.buildDeltaForStore(storeId, since);
+        EdgeCatalogDeltaResponse delta = edgeCatalogSyncApplier.buildDeltaForStore(storeId, since);
+        store.markEdgeSynced(Instant.now());
+        storeRepository.save(store);
+        return delta;
     }
 }

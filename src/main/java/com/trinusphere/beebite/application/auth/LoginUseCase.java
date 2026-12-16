@@ -6,6 +6,7 @@ import com.trinusphere.beebite.application.auth.dto.LoginResponse;
 import com.trinusphere.beebite.application.auth.port.PasswordEncoder;
 import com.trinusphere.beebite.application.auth.port.PasswordTransportCipher;
 import com.trinusphere.beebite.application.auth.port.TokenProvider;
+import com.trinusphere.beebite.application.sync.PullEdgeCatalogDeltaUseCase;
 import com.trinusphere.beebite.domain.auth.entity.User;
 import com.trinusphere.beebite.domain.auth.exception.InvalidCredentialsException;
 import com.trinusphere.beebite.domain.auth.repository.UserRepository;
@@ -30,9 +31,10 @@ public class LoginUseCase {
     private final ListAccessibleStoresUseCase listAccessibleStoresUseCase;
     private final StoreRepository storeRepository;
     private final PasswordTransportCipher passwordTransportCipher;
+    private final PullEdgeCatalogDeltaUseCase pullEdgeCatalogDeltaUseCase;
 
     public LoginUseCase(UserRepository userRepository, PasswordEncoder passwordEncoder, TokenProvider tokenProvider) {
-        this(userRepository, passwordEncoder, tokenProvider, null, null, null);
+        this(userRepository, passwordEncoder, tokenProvider, null, null, null, null);
     }
 
     public LoginUseCase(
@@ -40,7 +42,7 @@ public class LoginUseCase {
             PasswordEncoder passwordEncoder,
             TokenProvider tokenProvider,
             ListAccessibleStoresUseCase listAccessibleStoresUseCase) {
-        this(userRepository, passwordEncoder, tokenProvider, listAccessibleStoresUseCase, null, null);
+        this(userRepository, passwordEncoder, tokenProvider, listAccessibleStoresUseCase, null, null, null);
     }
 
     public LoginUseCase(
@@ -49,7 +51,18 @@ public class LoginUseCase {
             TokenProvider tokenProvider,
             ListAccessibleStoresUseCase listAccessibleStoresUseCase,
             StoreRepository storeRepository) {
-        this(userRepository, passwordEncoder, tokenProvider, listAccessibleStoresUseCase, storeRepository, null);
+        this(userRepository, passwordEncoder, tokenProvider, listAccessibleStoresUseCase, storeRepository, null, null);
+    }
+
+    public LoginUseCase(
+            UserRepository userRepository,
+            PasswordEncoder passwordEncoder,
+            TokenProvider tokenProvider,
+            ListAccessibleStoresUseCase listAccessibleStoresUseCase,
+            StoreRepository storeRepository,
+            PasswordTransportCipher passwordTransportCipher) {
+        this(userRepository, passwordEncoder, tokenProvider, listAccessibleStoresUseCase, storeRepository,
+                passwordTransportCipher, null);
     }
 
     @Inject
@@ -59,27 +72,31 @@ public class LoginUseCase {
             TokenProvider tokenProvider,
             ListAccessibleStoresUseCase listAccessibleStoresUseCase,
             StoreRepository storeRepository,
-            PasswordTransportCipher passwordTransportCipher) {
+            PasswordTransportCipher passwordTransportCipher,
+            PullEdgeCatalogDeltaUseCase pullEdgeCatalogDeltaUseCase) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.tokenProvider = tokenProvider;
         this.listAccessibleStoresUseCase = listAccessibleStoresUseCase;
         this.storeRepository = storeRepository;
         this.passwordTransportCipher = passwordTransportCipher;
+        this.pullEdgeCatalogDeltaUseCase = pullEdgeCatalogDeltaUseCase;
     }
 
     public LoginResponse execute(LoginRequest request) {
         String cleanLogin = request.login() != null ? request.login().trim() : "";
-        User user = userRepository.findByLogin(cleanLogin).orElseThrow(InvalidCredentialsException::new);
-
-        if (!user.isActive()) {
-            throw new InvalidCredentialsException();
-        }
-
         String rawPassword = passwordTransportCipher != null
                 ? passwordTransportCipher.decryptIfEncrypted(request.password())
                 : request.password();
-        if (!passwordEncoder.matches(rawPassword, user.getPasswordHash())) {
+
+        User user = resolveAuthenticatedUser(cleanLogin, rawPassword);
+        if (user == null && pullEdgeCatalogDeltaUseCase != null && pullEdgeCatalogDeltaUseCase.isEdgeMode()) {
+            // Opção híbrida (Edge): tenta um pull sob demanda imediato da Nuvem para capturar
+            // usuários recém-criados ou senhas recém-alteradas pelo celular, sem quebrar modo offline.
+            pullEdgeCatalogDeltaUseCase.execute();
+            user = resolveAuthenticatedUser(cleanLogin, rawPassword);
+        }
+        if (user == null) {
             throw new InvalidCredentialsException();
         }
 
@@ -150,5 +167,20 @@ public class LoginUseCase {
                 ),
                 accessibleStores
         );
+    }
+
+    private User resolveAuthenticatedUser(String cleanLogin, String rawPassword) {
+        Optional<User> opt = userRepository.findByLogin(cleanLogin);
+        if (opt.isEmpty()) {
+            return null;
+        }
+        User candidate = opt.get();
+        if (!candidate.isActive()) {
+            return null;
+        }
+        if (!passwordEncoder.matches(rawPassword, candidate.getPasswordHash())) {
+            return null;
+        }
+        return candidate;
     }
 }

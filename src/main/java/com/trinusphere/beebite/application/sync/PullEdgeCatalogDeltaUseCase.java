@@ -43,8 +43,12 @@ public class PullEdgeCatalogDeltaUseCase {
         this.deviceToken = deviceToken != null ? deviceToken.trim() : "";
     }
 
+    public boolean isEdgeMode() {
+        return "EDGE".equals(syncMode) && !deviceToken.isBlank() && !"none".equalsIgnoreCase(deviceToken);
+    }
+
     public int execute() {
-        if (!"EDGE".equals(syncMode) || deviceToken.isBlank() || "none".equalsIgnoreCase(deviceToken)) {
+        if (!isEdgeMode()) {
             return 0;
         }
 
@@ -69,6 +73,7 @@ public class PullEdgeCatalogDeltaUseCase {
             int applied = edgeCatalogSyncApplier.applyDeltaLocally(edgeStoreId, delta);
             Instant nextCursor = delta.serverTimestamp() != null ? delta.serverTimestamp() : Instant.now();
             store.markCatalogPulled(nextCursor);
+            store.markEdgeSynced(nextCursor);
             if (delta.catalogId() != null) {
                 store.assignCatalog(delta.catalogId());
             }
